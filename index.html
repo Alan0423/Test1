@@ -71,6 +71,8 @@
     transition: filter .15s;
   }
   button:hover { filter: brightness(1.12); }
+  button.cash-in { background: var(--good); color: #091c13; }
+  button.cash-out { background: var(--bad); color: #fff; }
   button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
   button.ghost:hover { color: var(--text); border-color: var(--accent); }
   button.small { padding: 6px 10px; font-size: 0.8rem; }
@@ -139,21 +141,17 @@
       <div class="row">
         <div>
           <label for="month">Select month</label>
-          <input type="month" id="month" aria-label="Select month to view or edit its income and expenses" />
+          <input type="month" id="month" aria-label="Select month to view or edit its cash in and cash out" />
         </div>
         <div>
-          <label for="income">Total income (₹)</label>
-          <input type="number" id="income" min="0" step="0.01" placeholder="e.g. 75000" />
+          <label for="date">Date</label>
+          <input type="date" id="date" />
         </div>
       </div>
 
       <div class="row" style="margin-top:12px">
         <div>
-          <label for="date">Date</label>
-          <input type="date" id="date" />
-        </div>
-        <div>
-          <label for="cat">Expense category</label>
+          <label for="cat">Category</label>
           <select id="cat">
             <option>Dining out</option>
             <option>Utilities</option>
@@ -165,18 +163,22 @@
             <option>Healthcare</option>
             <option>Entertainment</option>
             <option>Savings</option>
+            <option>Income</option>
             <option>Other</option>
           </select>
+        </div>
+        <div>
+          <label for="amount">Amount (₹)</label>
+          <input type="number" id="amount" min="0" step="0.01" placeholder="e.g. 1200" />
         </div>
       </div>
 
       <div class="row" style="margin-top:12px">
         <div>
-          <label for="amount">Amount (₹)</label>
-          <input type="number" id="amount" min="0" step="0.01" placeholder="e.g. 1200" />
+          <button id="cashInBtn" class="cash-in" type="button" style="width:100%">Cash In</button>
         </div>
-        <div style="flex:0 0 auto">
-          <button id="addBtn">Add daily expense</button>
+        <div>
+          <button id="cashOutBtn" class="cash-out" type="button" style="width:100%">Cash Out</button>
         </div>
       </div>
 
@@ -275,6 +277,12 @@
           return;
         }
         parsed[key].income = Number(parsed[key].income) || 0;
+        if (!Array.isArray(parsed[key].cashIn)) parsed[key].cashIn = [];
+        parsed[key].cashIn = parsed[key].cashIn.filter(function (e) {
+          return e && typeof e === "object" && Number.isFinite(Number(e.amt)) && Number(e.amt) >= 0;
+        }).map(function (e) {
+          return { date: typeof e.date === "string" ? e.date : "", cat: String(e.cat || "Other"), amt: Number(e.amt) || 0 };
+        });
         if (!Array.isArray(parsed[key].expenses)) parsed[key].expenses = [];
         parsed[key].expenses = parsed[key].expenses.filter(function (e) {
           return e && typeof e === "object" && Number.isFinite(Number(e.amt)) && Number(e.amt) >= 0;
@@ -299,7 +307,8 @@
   }
   function current() {
     var k = monthKey();
-    if (!state[k]) state[k] = { income: 0, expenses: [] };
+    if (!state[k]) state[k] = { income: 0, cashIn: [], expenses: [] };
+    if (!Array.isArray(state[k].cashIn)) state[k].cashIn = [];
     // migrate entries saved before daily tracking existed
     state[k].expenses.forEach(function (e) {
       if (typeof e.date !== "string") e.date = "";
@@ -328,30 +337,49 @@
     // table
     var tbody = $("rows");
     tbody.innerHTML = "";
+    var combined = [];
+    (m.cashIn || []).forEach(function (e, i) {
+      combined.push({ type: "in", index: i, entry: e });
+    });
     m.expenses.forEach(function (e, i) {
+      combined.push({ type: "out", index: i, entry: e });
+    });
+    combined.sort(function (a, b) {
+      var da = a.entry.date || "", db = b.entry.date || "";
+      return da < db ? -1 : da > db ? 1 : 0;
+    });
+    combined.forEach(function (item) {
+      var e = item.entry;
       var tr = document.createElement("tr");
       var td0 = document.createElement("td");
       td0.className = "date";
       td0.textContent = e.date ? prettyDate(e.date) : "no date";
       var td1 = document.createElement("td");
-      td1.textContent = e.cat;
+      td1.textContent = e.cat + (item.type === "in" ? " (In)" : "");
       var td2 = document.createElement("td");
-      td2.className = "num";
-      td2.textContent = money(e.amt);
+      td2.className = "num " + (item.type === "in" ? "good" : "");
+      td2.textContent = (item.type === "in" ? "+" : "") + money(e.amt);
       var td3 = document.createElement("td");
       td3.style.textAlign = "right";
       var btn = document.createElement("button");
       btn.className = "del";
       btn.textContent = "×";
       btn.title = "Remove";
-      btn.onclick = function () { m.expenses.splice(i, 1); save(); render(); };
+      btn.onclick = function () {
+        if (item.type === "in") {
+          m.cashIn.splice(item.index, 1);
+          m.income = Math.max(0, (Number(m.income) || 0) - e.amt);
+        } else {
+          m.expenses.splice(item.index, 1);
+        }
+        save(); render();
+        if (cloudSyncReady) autoSyncToCloud();
+      };
       td3.appendChild(btn);
       tr.appendChild(td0); tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
       tbody.appendChild(tr);
     });
-    $("emptyMsg").style.display = m.expenses.length ? "none" : "block";
-
-    $("income").value = m.income || "";
+    $("emptyMsg").style.display = combined.length ? "none" : "block";
 
     analyze(m);
   }
@@ -382,7 +410,9 @@
 
     // bars
     var byCat = catTotals(m.expenses);
-    var sorted = m.expenses.slice().sort(function (a, b) { return b.amt - a.amt; });
+    var sorted = Object.keys(byCat)
+      .map(function (cat) { return { cat: cat, amt: byCat[cat] }; })
+      .sort(function (a, b) { return b.amt - a.amt; });
     var bars = $("bars");
     bars.innerHTML = "";
     if (!m.expenses.length) {
@@ -796,12 +826,7 @@
       }
     }
   });
-  $("income").addEventListener("input", function () {
-    current().income = parseFloat(this.value) || 0;
-    save(); analyze(current());
-    if (cloudSyncReady) autoSyncToCloud();
-  });
-  $("addBtn").addEventListener("click", function () {
+  function recordCash(type) {
     var amt = parseFloat($("amount").value);
     if (!amt || amt <= 0) { $("amount").focus(); return; }
     var cat = $("cat").value;
@@ -813,25 +838,31 @@
       return;
     }
     var m = current();
+    var list = type === "in" ? m.cashIn : m.expenses;
     // merge only same category on the same day — keeps the daily sheet tidy
     var found = null;
-    for (var i = 0; i < m.expenses.length; i++) {
-      if (m.expenses[i].cat === cat && m.expenses[i].date === date) { found = m.expenses[i]; break; }
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].cat === cat && list[i].date === date) { found = list[i]; break; }
     }
     if (found) found.amt += amt;
-    else m.expenses.push({ cat: cat, amt: amt, date: date });
-    m.expenses.sort(function (a, b) { return (a.date || "") < (b.date || "") ? -1 : (a.date || "") > (b.date || "") ? 1 : 0; });
+    else list.push({ cat: cat, amt: amt, date: date });
+    list.sort(function (a, b) { return (a.date || "") < (b.date || "") ? -1 : (a.date || "") > (b.date || "") ? 1 : 0; });
+    if (type === "in") {
+      m.income = (Number(m.income) || 0) + amt;
+    }
     $("amount").value = "";
     $("amount").focus();
     save(); render();
     if (cloudSyncReady) autoSyncToCloud();
-  });
+  }
+  $("cashInBtn").addEventListener("click", function () { recordCash("in"); });
+  $("cashOutBtn").addEventListener("click", function () { recordCash("out"); });
   $("amount").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") $("addBtn").click();
+    if (e.key === "Enter") $("cashOutBtn").click();
   });
   $("clearBtn").addEventListener("click", function () {
     if (!confirm("Clear all data for " + monthKey() + "?")) return;
-    state[monthKey()] = { income: 0, expenses: [] };
+    state[monthKey()] = { income: 0, cashIn: [], expenses: [] };
     save(); render();
     if (cloudSyncReady) autoSyncToCloud();
   });
