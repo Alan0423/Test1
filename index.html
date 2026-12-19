@@ -173,6 +173,13 @@
         </div>
       </div>
 
+      <div class="row" id="otherCatWrap" style="margin-top:12px; display:none">
+        <div>
+          <label for="otherCat">Other detail</label>
+          <input type="text" id="otherCat" placeholder="e.g. Coffee, Gift" />
+        </div>
+      </div>
+
       <div class="row" style="margin-top:12px">
         <div>
           <button id="cashInBtn" class="cash-in" type="button" style="width:100%">Cash In</button>
@@ -448,7 +455,10 @@
 
   function catTotals(list) {
     var t = {};
-    list.forEach(function (e) { t[e.cat] = (t[e.cat] || 0) + e.amt; });
+    list.forEach(function (e) {
+      var k = /^Other\s*\(.*\)$/.test(e.cat) ? "Other" : e.cat;
+      t[k] = (t[k] || 0) + e.amt;
+    });
     return t;
   }
 
@@ -826,10 +836,20 @@
       }
     }
   });
+  $("cat").addEventListener("change", function () {
+    var isOther = this.value === "Other";
+    $("otherCatWrap").style.display = isOther ? "flex" : "none";
+    if (!isOther) $("otherCat").value = "";
+    else $("otherCat").focus();
+  });
   function recordCash(type) {
     var amt = parseFloat($("amount").value);
     if (!amt || amt <= 0) { $("amount").focus(); return; }
     var cat = $("cat").value;
+    if (cat === "Other") {
+      var detail = $("otherCat").value.trim();
+      if (detail) cat = "Other (" + detail + ")";
+    }
     var key = monthKey();
     var date = $("date").value || defaultDate();
     if (date.slice(0, 7) !== key) {
@@ -851,6 +871,7 @@
       m.income = (Number(m.income) || 0) + amt;
     }
     $("amount").value = "";
+    $("otherCat").value = "";
     $("amount").focus();
     save(); render();
     if (cloudSyncReady) autoSyncToCloud();
