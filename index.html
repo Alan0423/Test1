@@ -738,6 +738,7 @@
     $("month").value = keys.sort().slice(-1)[0];
     $("date").value = defaultDate();
     render();
+    if (cloudSyncReady) autoSyncToCloud();
     alert("Backup restored successfully.");
   }
 
@@ -812,19 +813,44 @@
     return cloudSyncQueue;
   }
 
+  function hasAnyData(obj) {
+    return Object.keys(obj || {}).some(function (k) {
+      var m = obj[k];
+      return m && ((Number(m.income) || 0) > 0 ||
+        (Array.isArray(m.expenses) && m.expenses.length > 0) ||
+        (Array.isArray(m.cashIn) && m.cashIn.length > 0));
+    });
+  }
+
   async function initializeCloudSync() {
     try {
       var cloud = await getCloudState();
       if (!validCloudState(cloud)) throw new Error("Unexpected Google Sheet data format.");
-      if (Object.keys(cloud).length) {
+      if (hasAnyData(cloud)) {
         // Cloud is the shared copy across browsers; load it before allowing edits.
+        Object.keys(cloud).forEach(function (k) {
+          if (!Array.isArray(cloud[k].cashIn)) {
+            if (state[k] && Array.isArray(state[k].cashIn) && Number(cloud[k].income) === Number(state[k].income)) {
+              cloud[k].cashIn = state[k].cashIn;
+            } else {
+              cloud[k].cashIn = [];
+            }
+          }
+        });
         state = cloud;
         save();
-        var keys = Object.keys(state).sort();
-        if (keys.length) $("month").value = keys[keys.length - 1];
+        var keys = Object.keys(state).sort().filter(function (k) {
+          var m = state[k];
+          return m && ((Number(m.income) || 0) > 0 ||
+            (Array.isArray(m.expenses) && m.expenses.length > 0) ||
+            (Array.isArray(m.cashIn) && m.cashIn.length > 0));
+        });
+        if (keys.length && (!state[$("month").value] || !hasAnyData({ _: state[$("month").value] }))) {
+          $("month").value = keys[keys.length - 1];
+        }
         $("date").value = defaultDate();
         render();
-      } else if (Object.keys(state).length) {
+      } else if (hasAnyData(state)) {
         // First sync: preserve this browser's existing records in the empty sheet.
         await autoSyncToCloud();
       }
