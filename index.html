@@ -393,27 +393,11 @@
 
   var lastReport = null;
 
-  function previousBalance(key) {
-    var total = 0;
-    Object.keys(state).forEach(function (k) {
-      if (k < key) {
-        var prev = state[k] || {};
-        var prevIncome = Number(prev.income) || 0;
-        var prevSpent = (Array.isArray(prev.expenses) ? prev.expenses : []).reduce(function (s, e) {
-          return s + (Number(e.amt) || 0);
-        }, 0);
-        total += prevIncome - prevSpent;
-      }
-    });
-    return total;
-  }
-
   function analyze(m) {
     var key = monthKey();
-    var carry = previousBalance(key);
     var income = Number(m.income) || 0;
     var spent = m.expenses.reduce(function (s, e) { return s + e.amt; }, 0);
-    var net = carry + income - spent;
+    var net = income - spent;
     var spct = pct(spent, income);
     var dim = daysInMonth(key);
     var elapsed = key === localMonth() ? new Date().getDate() : dim;
@@ -427,7 +411,7 @@
     var netEl = $("net");
     netEl.textContent = money(net);
     netEl.className = "v " + (net > 0 ? "good" : net < 0 ? "bad" : "");
-    $("netNote").textContent = !(income || carry) ? "Add income to begin"
+    $("netNote").textContent = !income ? "Add income to begin"
       : net >= 0 ? "Leftover this month" : "You spent more than you earned";
     $("spent").textContent = money(spent);
     $("spentPct").textContent = income ? spct.toFixed(1) + "% of income" : "no income set";
